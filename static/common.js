@@ -1,5 +1,7 @@
 // 화면이 함께 쓰는 기능
 import { SERVER } from './config.js';
+// 조금 오래된 브라우저(2022년 이전)에는 없는 기능을 채웁니다.
+AbortSignal.timeout ??= (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 export const $ = (sel, root = document) => root.querySelector(sel);
 if (window.top !== window) { document.documentElement.replaceChildren(); throw new Error('허용되지 않는 화면입니다.'); }
 
