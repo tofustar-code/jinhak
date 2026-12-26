@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://script.google.com https://script.googleusercontent.com; form-action 'self'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>진학관리</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="stylesheet" href="static/base.css">
+<link rel="stylesheet" href="static/style.css">
+<script type="module" src="static/app.js"></script>
+</head>
+<body>
+<form class="m-gate" id="login">
+  <h1>진학관리</h1>
+  <p>관리자 비밀번호로 들어갑니다.</p>
+  <input name="username" autocomplete="username" value="진학관리" hidden>
+  <label class="m-field"><span>관리자 비밀번호</span><input name="password" type="password" autocomplete="current-password" required></label>
+  <p class="m-error" role="alert" hidden></p>
+  <button class="m-main">로그인</button>
+</form>
+<div id="app" hidden>
+  <header><div class="wrap"><a href="#" class="brand">진학관리</a><nav id="areas" aria-label="업무"></nav><button type="button" id="settings">설정</button><button type="button" id="logout">로그아웃</button></div></header>
+  <main class="wrap" id="view"></main>
+</div>
+</body>
+</html>

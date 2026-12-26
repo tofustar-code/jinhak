@@ -1,0 +1,74 @@
+// 외장하드의 업무 폴더를 브라우저에서 바로 엽니다. 파일은 이 PC 밖으로 나가지 않습니다.
+export const canOpenFolder = 'showDirectoryPicker' in window;
+const OLD = '이전 버전', roots = {};
+
+function store(mode, fn) {
+  return new Promise((done, fail) => {
+    const open = indexedDB.open('jinhak', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('folders');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => { const db = open.result, r = fn(db.transaction('folders', mode).objectStore('folders')); r.onsuccess = () => { done(r.result); db.close(); }; r.onerror = () => { fail(r.error); db.close(); }; };
+  });
+}
+// 전에 연 폴더를 기억합니다. 다시 쓸 때는 브라우저가 허락을 한 번 묻습니다.
+export async function known(area) {
+  if (roots[area.id]) return { root: roots[area.id], ready: true };
+  try {
+    const root = await store('readonly', (s) => s.get(area.id));
+    if (!root) return {};
+    const ready = (await root.queryPermission({ mode: 'readwrite' })) === 'granted';
+    if (ready) roots[area.id] = root;
+    return { root, ready };
+  } catch { return {}; }
+}
+export async function reopen(area, root) {
+  if ((await root.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('폴더를 열 수 있게 허용해 주세요.');
+  return (roots[area.id] = root);
+}
+export async function pick(area) {
+  const root = await window.showDirectoryPicker({ id: area.id, mode: 'readwrite' });
+  if (root.name.normalize('NFC') !== area.folder && !confirm(`고른 폴더는 '${root.name}'입니다. '${area.folder}' 폴더가 맞나요?`)) return null;
+  await store('readwrite', (s) => s.put(root, area.id)).catch(() => {});
+  return (roots[area.id] = root);
+}
+export const forget = () => { Object.keys(roots).forEach((k) => delete roots[k]); return store('readwrite', (s) => s.clear()).catch(() => {}); };
+
+export async function list(root, pattern = /\.hwpx?$/i) {
+  const out = [];
+  async function walk(dir, path) {
+    for await (const h of dir.values()) {
+      if (h.name.startsWith('~') || h.name.startsWith('.')) continue;
+      if (h.kind === 'directory') { if (h.name !== OLD) await walk(h, [...path, h.name]); } else if (pattern.test(h.name)) out.push({ name: h.name.normalize('NFC'), path: path.map((p) => p.normalize('NFC')), handle: h, dir });
+    }
+  }
+  try { await walk(root, []); } catch (e) { throw new Error(e.name === 'NotFoundError' ? '폴더를 찾을 수 없습니다. 외장하드를 확인하고 폴더를 다시 골라 주세요.' : '폴더를 읽지 못했습니다. 폴더를 다시 골라 주세요.'); }
+  return out.sort((a, b) => [...a.path, a.name].join('/').localeCompare([...b.path, b.name].join('/'), 'ko', { numeric: true }));
+}
+export const stamp = () => { const t = new Date(), n = (v) => String(v).padStart(2, '0'); return `${t.getFullYear()}-${n(t.getMonth() + 1)}-${n(t.getDate())} ${n(t.getHours())}${n(t.getMinutes())}`; };
+async function write(dir, name, data) {
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+  try { await w.write(data); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
+}
+// 고치기 전 파일을 '이전 버전' 폴더에 남긴 뒤 저장합니다. 그사이 한글에서 고친 파일은 덮어쓰지 않습니다.
+export async function save(file, blob) {
+  const now = await file.handle.getFile();
+  if (file.modified && now.lastModified !== file.modified) throw new Error('파일을 연 뒤에 다른 프로그램에서 고쳤습니다. 내려받기로 따로 저장한 뒤 비교해 주세요.');
+  const old = await file.dir.getDirectoryHandle(OLD, { create: true });
+  await write(old, file.name.replace(/(\.\w+)$/, `_${stamp()}$1`), now);
+  try { await write(file.dir, file.handle.name, blob); } catch { throw new Error('저장하지 못했습니다. 한글에서 이 파일을 닫고 다시 눌러 주세요.'); }
+  file.modified = (await file.handle.getFile()).lastModified;
+}
+// 새 학년도 폴더. from을 주면 그 학년도의 첫 폴더 문서를 이름만 바꿔 복사합니다.
+export async function makeYear(root, folders, year, from) {
+  const top = await root.getDirectoryHandle(`${year}학년도`, { create: true }), dirs = {};
+  for (const n of folders) dirs[n] = await top.getDirectoryHandle(n, { create: true });
+  if (!from) return 0;
+  let n = 0;
+  for (const f of (await list(root, /\.hwpx$/i)).filter((x) => x.path[0] === `${from}학년도` && x.path[1] === folders[0])) {
+    let dir = dirs[folders[0]];
+    for (const p of f.path.slice(2)) dir = await dir.getDirectoryHandle(p, { create: true });
+    const name = f.name.replaceAll(String(from), String(year));
+    try { await dir.getFileHandle(name); } catch { await write(dir, name, await f.handle.getFile()); n++; } // 이미 있는 파일은 그대로 둡니다
+  }
+  return n;
+}
