@@ -1,6 +1,6 @@
 // 외장하드의 업무 폴더를 브라우저에서 바로 엽니다. 파일은 이 PC 밖으로 나가지 않습니다.
 export const canOpenFolder = 'showDirectoryPicker' in window;
-const OLD = '이전 버전', roots = {};
+const BACKUP = '백업', SKIP = new Set([BACKUP, '이전 버전']), roots = {}; // SKIP: 문서 목록에 넣지 않는 폴더
 
 function store(mode, fn) {
   return new Promise((done, fail) => {
@@ -38,7 +38,7 @@ export async function list(root, pattern = /\.hwpx?$/i) {
   async function walk(dir, path) {
     for await (const h of dir.values()) {
       if (h.name.startsWith('~') || h.name.startsWith('.')) continue;
-      if (h.kind === 'directory') { if (h.name !== OLD) await walk(h, [...path, h.name]); } else if (pattern.test(h.name)) out.push({ name: h.name.normalize('NFC'), path: path.map((p) => p.normalize('NFC')), handle: h, dir });
+      if (h.kind === 'directory') { if (!SKIP.has(h.name.normalize('NFC'))) await walk(h, [...path, h.name]); } else if (pattern.test(h.name)) out.push({ name: h.name.normalize('NFC'), path: path.map((p) => p.normalize('NFC')), handle: h, dir });
     }
   }
   try { await walk(root, []); } catch (e) { throw new Error(e.name === 'NotFoundError' ? '폴더를 찾을 수 없습니다. 외장하드를 확인하고 폴더를 다시 골라 주세요.' : '폴더를 읽지 못했습니다. 폴더를 다시 골라 주세요.'); }
@@ -49,12 +49,38 @@ async function write(dir, name, data) {
   const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
   try { await w.write(data); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
 }
-// 고치기 전 파일을 '이전 버전' 폴더에 남긴 뒤 저장합니다. 그사이 한글에서 고친 파일은 덮어쓰지 않습니다.
+// 문서가 있는 폴더의 '백업 > 날짜'에 사본을 둡니다. 같은 날 내용이 다른 사본이 있으면 이름에 시각을 붙입니다.
+export async function backup(file) {
+  const now = await file.handle.getFile(), [day, time] = stamp().split(' ');
+  const dir = await (await file.dir.getDirectoryHandle(BACKUP, { create: true })).getDirectoryHandle(day, { create: true });
+  for (let n = 0; ; n++) {
+    const name = n ? file.name.replace(/(\.\w+)$/, `_${time}${n > 1 ? `-${n}` : ''}$1`) : file.name;
+    let old = null;
+    try { old = await (await dir.getFileHandle(name)).getFile(); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    if (old && await same(old, now)) return false;
+    if (old) continue;
+    await write(dir, name, now);
+    if (!await same(await (await dir.getFileHandle(name)).getFile(), now)) throw new Error('백업하지 못했습니다. 외장하드의 남은 공간을 확인해 주세요.');
+    return true;
+  }
+}
+async function same(a, b) {
+  if (a.size !== b.size) return false;
+  const [x, y] = (await Promise.all([a.arrayBuffer(), b.arrayBuffer()])).map((v) => new Uint8Array(v));
+  return x.every((v, i) => v === y[i]);
+}
+export async function openDir(root, path) { let dir = root; for (const p of path) dir = await dir.getDirectoryHandle(p, { create: true }); return dir; }
+// 새 문서 쓰기. 같은 이름의 문서가 있으면 먼저 백업합니다.
+export async function put(dir, name, blob, path) {
+  try { await backup({ name, dir, handle: await dir.getFileHandle(name) }); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+  await write(dir, name, blob);
+  return { name, path, dir, handle: await dir.getFileHandle(name) };
+}
+// 고치기 전 파일을 백업한 뒤 저장합니다. 그사이 한글에서 고친 파일은 덮어쓰지 않습니다.
 export async function save(file, blob) {
   const now = await file.handle.getFile();
   if (file.modified && now.lastModified !== file.modified) throw new Error('파일을 연 뒤에 다른 프로그램에서 고쳤습니다. 내려받기로 따로 저장한 뒤 비교해 주세요.');
-  const old = await file.dir.getDirectoryHandle(OLD, { create: true });
-  await write(old, file.name.replace(/(\.\w+)$/, `_${stamp()}$1`), now);
+  await backup(file);
   try { await write(file.dir, file.handle.name, blob); } catch { throw new Error('저장하지 못했습니다. 한글에서 이 파일을 닫고 다시 눌러 주세요.'); }
   file.modified = (await file.handle.getFile()).lastModified;
 }

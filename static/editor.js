@@ -1,5 +1,5 @@
 // 한글 문서 편집 화면
-import { makePrompt, masker, readAnswer } from './ai.js';
+import { factsOf, makePrompt, masker, readAnswer } from './ai.js';
 import { isOpen, items, route, say as words, state } from './app.js';
 import { inspect, similar, years } from './check.js';
 import { $, ask, button, dialog, download, el, toast } from './common.js';
@@ -104,7 +104,7 @@ async function saveNow() {
   const b = $('#save');
   if (!unsaved()) return toast('바뀐 내용이 없습니다.');
   b.disabled = true;
-  try { const m = mark(); await save(cur.file, await doc.save()); savedMark = m; toast("저장했습니다. 고치기 전 파일은 '이전 버전' 폴더에 있습니다."); } catch (e) { toast(e.message); }
+  try { const m = mark(); await save(cur.file, await doc.save()); savedMark = m; toast("저장했습니다. 고치기 전 파일은 같은 폴더의 '백업'에 날짜별로 있습니다."); } catch (e) { toast(e.message); }
   if (b.isConnected) b.disabled = false;
 }
 function exportDialog() {
@@ -172,14 +172,15 @@ function scope() {
 }
 function aiDialog() {
   const a = cur.area, locked = a.secret && !isOpen(cur.year), { name, paras } = scope(), jobs = locked ? a.plain : a.jobs, mask = masker(state.settings.hide);
-  const pick = el('select', {}, jobs.map((j) => el('option', { value: j.id }, j.name))), extra = el('input', { maxlength: 1000, placeholder: '예: 2027학년도 모집 결과 부분을 특히 자세히' }), prompt = el('textarea', { rows: 9, 'aria-label': '보낼 명령문' }), info = el('p', { class: 'hint' }), answer = el('textarea', { rows: 7, 'aria-label': 'AI의 답' }), hide = el('input', { type: 'checkbox', checked: true }), facts = el('input', { type: 'checkbox', checked: true }), say = el('p', { role: 'status', class: 'hint' });
+  const pick = el('select', {}, jobs.map((j) => el('option', { value: j.id }, j.name))), extra = el('input', { maxlength: 1000, placeholder: '예: 표 아래 설명을 특히 자세히' }), prompt = el('textarea', { rows: 9, 'aria-label': '보낼 명령문' }), info = el('p', { class: 'hint' }), answer = el('textarea', { rows: 7, 'aria-label': 'AI의 답' }), hide = el('input', { type: 'checkbox', checked: true }), facts = el('input', { type: 'checkbox', checked: true }), say = el('p', { role: 'status', class: 'hint' }), used = el('span');
   prompt.readOnly = locked;
   const job = () => jobs.find((j) => j.id === pick.value);
   const build = () => {
     const j = job();
     facts.closest('label')?.toggleAttribute('hidden', locked || !j.use);
+    if (j.use) used.textContent = `함께 보내기: ${j.use.map((id) => a.lists.find((x) => x.id === id).name).join(', ')}`;
     if (locked) { prompt.value = j.text; info.textContent = '문서의 글은 들어 있지 않습니다.'; return; }
-    const use = facts.checked && j.use ? j.use.map((id) => { const l = a.lists.find((x) => x.id === id), rows = items(a.id, id); return rows.length ? `${l.name}\n${rows.map((i) => `- ${l.fields.map(([k]) => i.data[k]).filter(Boolean).join(' / ')}`).join('\n')}` : ''; }).filter(Boolean).join('\n\n') : '';
+    const use = facts.checked ? factsOf(a, j.use, items) : '';
     const full = makePrompt(j, paras, use, extra.value.trim());
     prompt.value = hide.checked ? mask.hide(full) : full;
     info.textContent = `${name}, ${prompt.value.length.toLocaleString()}자.${hide.checked ? ` 이름 ${mask.count(full)}곳을 가렸습니다.` : ' 이름을 가리지 않았습니다.'}${prompt.value.length > 40000 ? ' 길어서 답이 끊길 수 있습니다. 차례에서 부분만 표시해 나누어 보내 주세요.' : ''}`;
@@ -196,7 +197,7 @@ function aiDialog() {
   };
   const d = dialog('AI로 작업', locked && el('p', { class: 'warn' }, words(a, cur.year ? 'ai' : 'outside', cur.year)),
     el('label', { class: 'm-field' }, el('span', {}, '할 일'), pick), !locked && el('label', { class: 'm-field' }, el('span', {}, '덧붙일 요청'), extra),
-    !locked && el('label', { class: 'm-check' }, hide, el('span', {}, '이름 가리기', el('small', {}, '가릴 이름은 설정에서 고칩니다.'))), el('label', { class: 'm-check' }, facts, el('span', {}, '지표, 새 자료, 과제를 함께 보내기')),
+    !locked && el('label', { class: 'm-check' }, hide, el('span', {}, '이름 가리기', el('small', {}, '가릴 이름은 설정에서 고칩니다.'))), el('label', { class: 'm-check' }, facts, used),
     el('label', { class: 'm-field' }, el('span', {}, '보낼 명령문'), prompt), info,
     el('div', { class: 'row' }, state.claude && button('Claude로 바로 작업', async (e) => {
       const b = e.target;

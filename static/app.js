@@ -1,7 +1,8 @@
 // 진학관리: 로그인, 첫 화면, 업무별 화면, 설정
+import { batchDialog, working } from './batch.js';
 import { $, ask, button, dialog, download, el, formDialog, session, toast } from './common.js';
 import { closeEditor, openEditor, unsaved } from './editor.js';
-import { canOpenFolder, forget, known, list, makeYear, pick, reopen, stamp } from './files.js';
+import { backup, canOpenFolder, forget, known, list, makeYear, pick, reopen, stamp } from './files.js';
 
 export let state = null;
 let turn = 0, here = '';
@@ -16,7 +17,7 @@ export const say = (a, key, year, day) => a.words[key].replace('{year}', year).r
 export const isOpen = (year) => Boolean(state.settings.openAfter[year]) && state.today > state.settings.openAfter[year];
 
 function show(on) { $('#login').hidden = on; $('#app').hidden = !on; }
-session.ended = () => { session.set(''); if (unsaved()) { toast('로그인 시간이 끝났습니다. 고치던 문서를 먼저 저장한 뒤 화면을 새로 고쳐 주세요.'); return; } state = null; closeEditor(); view.replaceChildren(); document.querySelectorAll('dialog').forEach((d) => d.remove()); show(false); };
+session.ended = () => { session.set(''); if (unsaved() || working()) { toast('로그인 시간이 끝났습니다. 고치던 문서를 먼저 저장한 뒤 화면을 새로 고쳐 주세요.'); return; } state = null; closeEditor(); view.replaceChildren(); document.querySelectorAll('dialog').forEach((d) => d.remove()); show(false); };
 function start(s) {
   state = s;
   $('#areas').replaceChildren(...s.areas.map((a) => el('a', { href: `#${a.id}` }, a.name)));
@@ -29,7 +30,7 @@ addEventListener('hashchange', () => {
   route();
   scrollTo(0, 0);
 });
-addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
+addEventListener('beforeunload', (e) => { if (unsaved() || working()) e.preventDefault(); });
 
 export function route() {
   if (!state) return;
@@ -66,18 +67,20 @@ function area(a, tab) {
 }
 
 // ---------- 목록 ----------
+// across: 학년도와 관계없이 모두 보이고, 묶음마다 접었다 폅니다.
+const unfolded = new Set();
 function listView(a, def, year, body) {
-  const all = items(a.id, def.id).filter((i) => !year || +i.data.year === year).sort((x, y) => (def.sort ? DONE.has(x.data.state) - DONE.has(y.data.state) || (x.data.due || '9').localeCompare(y.data.due || '9') : 0) || (def.id === 'form' ? x.data.title.localeCompare(y.data.title, 'ko') : 0) || (def.id === 'source' ? (y.data.date || '').localeCompare(x.data.date || '') : 0));
-  const label = (i) => def.fields.filter(([k, , t]) => !['title', 'year', 'state'].includes(k) && !/long|url/.test(t) && i.data[k]).map(([k, , t]) => (t === 'date' && k === 'due' ? dueText(i.data[k]) : i.data[k])).join(', ') || null;
+  const all = items(a.id, def.id).filter((i) => !year || def.across || +i.data.year === year).sort((x, y) => (def.across ? y.data.year - x.data.year : 0) || (def.sort ? DONE.has(x.data.state) - DONE.has(y.data.state) || (x.data.due || '9').localeCompare(y.data.due || '9') : 0) || (def.id === 'form' ? x.data.title.localeCompare(y.data.title, 'ko') : 0) || (def.id === 'source' ? (y.data.date || '').localeCompare(x.data.date || '') : 0));
+  const label = (i) => def.fields.filter(([k, , t]) => !['title', 'year', 'state'].includes(k) && !/long|url/.test(t) && i.data[k]).map(([k, name, t]) => (def.labels ? `${name} ` : '') + (t === 'date' && k === 'due' ? dueText(i.data[k]) : i.data[k])).join(', ') || null;
   const states = def.fields.find(([k]) => k === 'state')?.[3], long = def.fields.filter(([, , t]) => t.startsWith('long')).map(([k]) => k);
-  const edit = (i) => formDialog(i ? `${def.one} 수정` : `${def.one} 추가`, def.fields.filter(([k]) => k !== 'year'), i?.data || {}, (v) => save({ ...(i || { area: a.id, list: def.id }), data: { ...v, ...(def.fields.some(([k]) => k === 'year') ? { year: String(year) } : {}) } }), def.warn);
-  const row = (i) => el('li', { class: DONE.has(i.data.state) && 'done' }, el('div', { class: 'what' }, el('b', {}, i.data.title), label(i) && el('small', {}, label(i)), long.map((k) => i.data[k] && el('p', {}, i.data[k])), i.data.url && el('a', { href: i.data.url, target: '_blank', rel: 'noopener noreferrer' }, '자료 열기')),
+  const edit = (i) => formDialog(i ? `${def.one} 수정` : `${def.one} 추가`, def.fields.filter(([k]) => k !== 'year' || def.across || !year), i?.data || (def.across ? { year: String(year) } : {}), (v) => save({ ...(i || { area: a.id, list: def.id }), data: { ...v, ...(year && !def.across ? { year: String(year) } : {}) } }), def.warn);
+  const row = (i) => el('li', { class: DONE.has(i.data.state) && 'done' }, el('div', { class: 'what' }, el('b', {}, def.across ? `${i.data.year}학년도` : i.data.title), label(i) && el('small', {}, label(i)), long.map((k) => i.data[k] && el('p', {}, i.data[k])), i.data.url && el('a', { href: i.data.url, target: '_blank', rel: 'noopener noreferrer' }, '자료 열기')),
     states && el('select', { 'aria-label': `${i.data.title} 상태`, onchange: async (e) => { e.target.disabled = true; try { await save({ ...i, data: { ...i.data, state: e.target.value } }); } catch (err) { toast(err.message); route(); } } }, !i.data.state && el('option', { value: '' }, '상태'), states.map((s) => el('option', { selected: s === i.data.state }, s))),
     el('div', { class: 'row' }, button('수정', () => edit(i)), button('삭제', () => removeItem(i), { class: 'danger' })));
   const groups = def.group ? [...new Set(all.map((i) => i.data[def.group] || '그 밖'))] : [null];
-  body.replaceChildren(el('section', { class: 'panel' }, el('div', { class: 'head' }, el('h2', {}, year ? `${year}학년도 ${def.name}` : def.name), button(`${def.one} 추가`, () => edit(), { class: 'main' })),
+  body.replaceChildren(el('section', { class: 'panel' }, el('div', { class: 'head' }, el('h2', {}, year && !def.across ? `${year}학년도 ${def.name}` : def.name), button(`${def.one} 추가`, () => edit(), { class: 'main' })),
     def.warn && el('p', { class: 'warn' }, def.warn), def.ai && el('p', { class: 'hint' }, '문서를 AI로 고칠 때 참고 자료로 함께 넣을 수 있습니다.'),
-    all.length ? groups.map((g) => [g && el('h3', {}, g), el('ul', { class: 'items' }, all.filter((i) => !g || (i.data[def.group] || '그 밖') === g).map(row))]) : el('p', { class: 'hint' }, '아직 없습니다.')));
+    all.length ? groups.map((g) => { const ul = el('ul', { class: 'items' }, all.filter((i) => !g || (i.data[def.group] || '그 밖') === g).map(row)); return def.across ? el('details', { open: unfolded.has(g), ontoggle: (e) => (e.target.open ? unfolded.add(g) : unfolded.delete(g)) }, el('summary', {}, g), ul) : [g && el('h3', {}, g), ul]; }) : el('p', { class: 'hint' }, '아직 없습니다.')));
 }
 async function save(i) {
   const { item } = await ask('save', i), n = state.items.findIndex((x) => x.id === item.id);
@@ -106,12 +109,23 @@ async function docs(a, year, body) {
   if (!ready) return paint(lock, el('section', { class: 'panel' }, el('h2', {}, '업무 폴더 열기'), el('p', {}, `외장하드의 4. 진학 > ${a.folder} 폴더를 고릅니다. 문서는 이 PC에서만 열리고 인터넷으로 보내지 않습니다.`), el('div', { class: 'row' }, root && button('전에 쓰던 폴더 열기', go(() => reopen(a, root)), { class: 'main' }), button('폴더 고르기', go(() => pick(a)), { class: root ? '' : 'main' }), single)));
   paint(lock, el('p', { class: 'hint' }, '문서를 찾고 있습니다…'));
   try {
-    const files = (await list(root)).filter((f) => !year || f.path[0] === `${year}학년도`), groups = Map.groupBy ? Map.groupBy(files, (f) => f.path.join(' > ')) : files.reduce((m, f) => m.set(f.path.join(' > '), [...(m.get(f.path.join(' > ')) || []), f]), new Map());
-    paint(lock, el('section', { class: 'panel' }, el('div', { class: 'head' }, el('h2', {}, `문서 ${files.length}개`), single, button('폴더 바꾸기', go(() => pick(a)))),
+    const all = await list(root), files = all.filter((f) => !year || f.path[0] === `${year}학년도`), groups = Map.groupBy ? Map.groupBy(files, (f) => f.path.join(' > ')) : files.reduce((m, f) => m.set(f.path.join(' > '), [...(m.get(f.path.join(' > ')) || []), f]), new Map());
+    // 고른 학년도에 문서가 없으면 문서가 있는 가장 최근 학년도를 양식으로 씁니다
+    const from = year && !files.length ? Math.max(0, ...all.map((f) => +(f.path[0]?.match(/^(\d{4})학년도$/)?.[1] || 0)).filter((y) => y < year)) || year : year, forms = from === year ? files : all.filter((f) => f.path[0] === `${from}학년도`);
+    paint(lock, el('section', { class: 'panel' }, el('div', { class: 'head' }, el('h2', {}, `문서 ${files.length}개`), a.batch && button('새 문서 일괄 작성', () => batchDialog(a, from, year, forms, root, (f) => open(a, f, year), () => { if (body.isConnected) route(); }), { class: 'main' }), button('모두 백업', backupAll(files)), single, button('폴더 바꾸기', go(() => pick(a)))),
       files.length ? [...groups].map(([path, list], n) => el('details', { open: n < 3 || groups.size < 6 }, el('summary', {}, path || a.folder), el('ul', { class: 'items' }, list.map((f) => el('li', {}, el('div', { class: 'what' }, f.name), /\.hwpx$/i.test(f.name) ? button('열기', () => open(a, f, year)) : el('small', {}, '비교할 때만 읽습니다')))))) : el('p', { class: 'hint' }, year ? `'${year}학년도' 폴더에 한글 문서가 없습니다.` : '한글 문서가 없습니다.')));
   } catch (e) { paint(lock, el('section', { class: 'panel' }, el('p', { class: 'm-error' }, e.message), el('div', { class: 'row' }, button('폴더 다시 고르기', go(() => pick(a)), { class: 'main' }), single))); }
 }
+const backupAll = (files) => async (e) => {
+  const b = e.target;
+  b.disabled = true;
+  try { let n = 0; for (const [i, f] of files.entries()) { b.textContent = `백업 ${i + 1} / ${files.length}`; if (await backup(f)) n++; } toast(n ? `문서 ${n}개를 각 폴더의 백업 폴더에 저장했습니다.` : '오늘 백업한 뒤로 바뀐 문서가 없습니다.'); } catch (err) { toast(err.message); }
+  b.textContent = '모두 백업';
+  b.disabled = false;
+};
 async function open(a, f, year) {
+  const owner = !a.secret && state.areas.find((x) => x.secret && x.marks && new RegExp(x.marks).test(f.name));
+  if (owner) return toast(owner.words.elsewhere);
   const { root } = a.docs && canOpenFolder ? await known(a) : {};
   try { await openEditor({ area: a, file: f, root, year: a.years ? +(f.path[0]?.match(/^(\d{4})학년도$/)?.[1] || 0) : year }); } catch (e) { toast(e.message); }
 }

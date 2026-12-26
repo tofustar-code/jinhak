@@ -21,6 +21,16 @@ export function makePrompt(job, paras, facts, extra) {
       : '[답하는 방법]\n고칠 문단만 한 줄에 하나씩 적고, 설명이나 인사말은 쓰지 마세요.\n[번호] 고친 문장 전체\n[번호+] 그 문단 바로 뒤에 새로 넣을 문장\n[번호-] 지울 문단\n글머리 기호(□, -, ※, 가., 1.)와 ⏎는 원래 자리에 그대로 두세요. 고칠 것이 없으면 "고칠 것 없음"이라고만 쓰세요.',
   ].filter(Boolean).join('\n\n');
 }
+// 관리 목록을 참고 자료 글로 바꿉니다.
+export const factsOf = (area, use, items) => (use || []).map((id) => { const l = area.lists.find((x) => x.id === id), rows = items(area.id, id); return rows.length ? `${l.name}\n${rows.map((i) => `- ${l.fields.filter(([k]) => i.data[k]).map(([k, label]) => (k === 'title' ? i.data[k] : `${label} ${i.data[k]}`)).join(' / ')}`).join('\n')}` : ''; }).filter(Boolean).join('\n\n');
+// 화면 없이 문서에 바로 적용하고, 새로 만든 문단까지 순서대로 돌려줍니다.
+export function applyAnswer(doc, list, paras) {
+  const out = [...paras], tail = new Map();
+  list.filter((c) => c.kind === 'edit').forEach((c) => doc.setText(c.p, c.text));
+  list.filter((c) => c.kind === 'add').forEach((c) => { const last = tail.get(c.p) || c.p, n = doc.addAfter(last, c.text); out.splice(out.indexOf(last) + 1, 0, n); tail.set(c.p, n); });
+  list.filter((c) => c.kind === 'del').forEach((c) => { doc.drop(c.p); out.splice(out.indexOf(c.p), 1); });
+  return out;
+}
 // 답에서 [번호] 줄을 찾아 고칠 목록으로 바꿉니다.
 export function readAnswer(answer, paras) {
   const out = [];
