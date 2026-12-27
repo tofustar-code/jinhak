@@ -51,3 +51,5 @@ h1{font-size:34px;font-weight:800;letter-spacing:-.04em}.panel h2,.cards h2{font
 .locked{background:radial-gradient(circle at 82% 18%,#ffffff1f 0 190px,#0000 191px),radial-gradient(circle at 12% 88%,#ffffff14 0 260px,#0000 261px),#1d4268}
 .m-gate{border:0;border-radius:26px;box-shadow:0 40px 70px -40px #000b}.m-gate h1{font-size:34px}
 @media(max-width:820px){h1{font-size:28px}.cards li{padding:22px 20px}}
+
+.m-gate .m-install{width:100%;margin-top:10px}
